@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // Collection: sessions
+    // Fields: teacherId, classId, startTime, endTime, status
+    //
+    // Collection: attention_records
+    // Fields: sessionId, studentId, timestamp, focusScore, state, mood, metadata
+    //
+    // Collection: students
+    // Fields: name, email, photoUrl
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+        (request.auth.token.email == "suryaprabha.b2023ai-ds@sece.ac.in" && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidSession(data) {
+      return data.teacherId is string &&
+             data.classId is string &&
+             data.status in ['active', 'completed'];
+    }
+
+    function isValidAttentionRecord(data) {
+      return data.sessionId is string &&
+             data.studentId is string &&
+             data.focusScore is number &&
+             data.focusScore >= 0 && data.focusScore <= 100 &&
+             data.state in ['Focused', 'Distracted', 'Sleepy', 'Using Phone', 'Looking Away'] &&
+             data.mood in ['Happy', 'Neutral', 'Stressed', 'Bored', 'Curious'];
+    }
+
+    function isValidStudent(data) {
+      return data.name is string && data.name.size() > 0;
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow write: if isOwner(userId) || isAdmin();
+    }
+
+    match /sessions/{sessionId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidSession(request.resource.data);
+      allow update: if isAuthenticated() && isValidSession(request.resource.data);
+    }
+
+    match /attention_records/{recordId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidAttentionRecord(request.resource.data);
+    }
+
+    match /students/{studentId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && isValidStudent(request.resource.data);
+    }
+  }
+}

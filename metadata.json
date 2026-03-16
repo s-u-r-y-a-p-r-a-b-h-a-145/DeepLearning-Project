@@ -1,0 +1,7 @@
+{
+  "name": "EduFocus AI",
+  "description": "Production-grade classroom attention monitoring system using deep learning and real-time analytics.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}

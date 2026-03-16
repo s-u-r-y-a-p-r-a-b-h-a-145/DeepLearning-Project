@@ -1,0 +1,57 @@
+{
+  "entities": {
+    "Session": {
+      "title": "Classroom Session",
+      "description": "A recording or live session of a class.",
+      "type": "object",
+      "properties": {
+        "teacherId": { "type": "string" },
+        "classId": { "type": "string" },
+        "startTime": { "type": "string", "format": "date-time" },
+        "endTime": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["active", "completed"] }
+      },
+      "required": ["teacherId", "classId", "startTime", "status"]
+    },
+    "AttentionRecord": {
+      "title": "Attention Record",
+      "description": "A single data point of student attention.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "focusScore": { "type": "number", "description": "0 to 100" },
+        "state": { "type": "string", "enum": ["Focused", "Distracted", "Sleepy", "Using Phone", "Looking Away"] },
+        "mood": { "type": "string", "enum": ["Happy", "Neutral", "Stressed", "Bored", "Curious"] },
+        "metadata": { "type": "object" }
+      },
+      "required": ["sessionId", "studentId", "timestamp", "focusScore", "state", "mood"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student profile information.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "photoUrl": { "type": "string" }
+      },
+      "required": ["name"]
+    }
+  },
+  "firestore": {
+    "/sessions/{sessionId}": {
+      "schema": "Session",
+      "description": "Classroom sessions."
+    },
+    "/attention_records/{recordId}": {
+      "schema": "AttentionRecord",
+      "description": "Attention data for all sessions."
+    },
+    "/students/{studentId}": {
+      "schema": "Student",
+      "description": "Student profiles."
+    }
+  }
+}
