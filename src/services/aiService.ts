@@ -75,6 +75,11 @@ export async function analyzeAttention(base64Image: string): Promise<{
       throw new Error("QUOTA_EXCEEDED");
     }
 
+    // Check for transient RPC/XHR errors
+    if (errorString.includes("Rpc failed due to xhr error") || errorString.includes("xhr error")) {
+      throw new Error("TRANSIENT_RPC_ERROR");
+    }
+
     console.error("AI Analysis failed:", error);
     const errorMsg = error instanceof Error ? error.message : String(error);
     return {
@@ -83,5 +88,35 @@ export async function analyzeAttention(base64Image: string): Promise<{
       score: 0,
       reason: `AI Error: ${errorMsg}`
     };
+  }
+}
+
+export async function generateSessionSummary(records: any[]): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || records.length === 0) return "No data available for AI summary.";
+
+  const ai = new GoogleGenAI({ apiKey });
+  
+  const recordSummary = records.map(r => 
+    `Time: ${new Date(r.timestamp).toLocaleTimeString()}, Focus: ${r.focusScore}%, State: ${r.state}, Mood: ${r.mood}, Reason: ${r.metadata?.reason || 'N/A'}`
+  ).join('\n');
+
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: [
+        {
+          parts: [
+            { text: "Analyze the following classroom attention session data and provide a concise, professional summary (3-4 sentences). Highlight key trends in student engagement, emotional shifts, and any notable patterns of distraction. Be specific but brief." },
+            { text: recordSummary }
+          ]
+        }
+      ]
+    });
+
+    return response.text || "AI was unable to generate a summary for this session.";
+  } catch (error) {
+    console.error("Failed to generate AI summary:", error);
+    return "AI summary generation failed due to a technical error.";
   }
 }

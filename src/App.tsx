@@ -19,8 +19,8 @@ import {
 } from 'firebase/firestore';
 import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
 import { db, auth } from './firebase';
-import { analyzeAttention } from './services/aiService';
-import { AttentionRecord, Session, AttentionState, Student, MoodState, UserRole, SessionSummary } from './types';
+import { analyzeAttention, generateSessionSummary } from './services/aiService';
+import { AttentionRecord, Session, AttentionState, Student, MoodState, UserRole, SessionSummary, AttendanceStatus } from './types';
 
 // --- Connection Test ---
 async function testConnection() {
@@ -304,6 +304,91 @@ const StudentDetailsModal = ({ student, records, onClose }: { student: Student, 
   );
 };
 
+const AttendanceModal = ({ students, onStart, onClose }: { 
+  students: Student[]; 
+  onStart: (attendance: Record<string, AttendanceStatus>) => void;
+  onClose: () => void;
+}) => {
+  const [attendance, setAttendance] = useState<Record<string, AttendanceStatus>>(
+    Object.fromEntries(students.map(s => [s.id, 'Present']))
+  );
+
+  const toggleAttendance = (studentId: string) => {
+    setAttendance(prev => ({
+      ...prev,
+      [studentId]: prev[studentId] === 'Present' ? 'Absent' : 'Present'
+    }));
+  };
+
+  return (
+    <motion.div 
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+    >
+      <motion.div 
+        initial={{ scale: 0.9, y: 20 }}
+        animate={{ scale: 1, y: 0 }}
+        className="bg-zinc-900 border border-zinc-800 w-full max-w-xl rounded-[2.5rem] overflow-hidden shadow-2xl"
+      >
+        <div className="p-8 md:p-10">
+          <div className="flex justify-between items-center mb-8">
+            <div>
+              <h2 className="text-2xl font-bold text-white mb-1">Attendance Check</h2>
+              <p className="text-zinc-500 text-sm">Mark students present or absent before starting the session</p>
+            </div>
+            <button onClick={onClose} className="p-2 hover:bg-zinc-800 rounded-xl text-zinc-500 transition-colors">
+              <X size={20} />
+            </button>
+          </div>
+
+          <div className="max-h-[400px] overflow-y-auto pr-2 space-y-3 mb-8 custom-scrollbar">
+            {students.map(student => (
+              <div 
+                key={student.id}
+                onClick={() => toggleAttendance(student.id)}
+                className={cn(
+                  "flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer",
+                  attendance[student.id] === 'Present' 
+                    ? "bg-emerald-500/5 border-emerald-500/20" 
+                    : "bg-rose-500/5 border-rose-500/20 opacity-60"
+                )}
+              >
+                <div className="flex items-center gap-4">
+                  <div className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400 font-bold">
+                    {student.name.charAt(0)}
+                  </div>
+                  <div>
+                    <div className="font-semibold text-white">{student.name}</div>
+                    <div className="text-xs text-zinc-500">{student.id}</div>
+                  </div>
+                </div>
+                <div className={cn(
+                  "px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider",
+                  attendance[student.id] === 'Present' 
+                    ? "bg-emerald-500/20 text-emerald-400" 
+                    : "bg-rose-500/20 text-rose-400"
+                )}>
+                  {attendance[student.id]}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <button
+            onClick={() => onStart(attendance)}
+            className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-4 rounded-2xl transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-3"
+          >
+            <Camera size={20} />
+            Start Session Now
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+};
+
 const SessionSummaryModal = ({ summary, onClose }: { summary: SessionSummary; onClose: () => void }) => {
   if (!summary) return null;
 
@@ -419,6 +504,18 @@ const SessionSummaryModal = ({ summary, onClose }: { summary: SessionSummary; on
             </div>
           </div>
 
+          {summary.aiSummary && (
+            <div className="bg-emerald-500/5 border border-emerald-500/20 p-6 rounded-3xl mb-8">
+              <div className="flex items-center gap-2 mb-4">
+                <BrainCircuit className="text-emerald-400" size={20} />
+                <h3 className="text-lg font-bold text-white">AI Insights</h3>
+              </div>
+              <p className="text-zinc-300 leading-relaxed italic">
+                "{summary.aiSummary}"
+              </p>
+            </div>
+          )}
+
           <button 
             onClick={onClose}
             className="w-full py-4 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-2xl transition-all shadow-lg shadow-emerald-500/20"
@@ -453,8 +550,16 @@ const StatCard = ({ label, value, trend, icon: Icon, color }: any) => (
 
 // --- Main App ---
 
+const GUEST_USER = {
+  uid: 'guest-teacher',
+  displayName: 'Guest Teacher',
+  email: 'guest@edufocus.ai',
+  photoURL: 'https://picsum.photos/seed/guest/100/100'
+};
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [isRecording, setIsRecording] = useState(false);
   const [currentSession, setCurrentSession] = useState<Session | null>(null);
@@ -474,6 +579,10 @@ export default function App() {
   const [viewMode, setViewMode] = useState<'overview' | 'detailed'>('overview');
   const [viewingStudentDetails, setViewingStudentDetails] = useState<Student | null>(null);
   const [sessionSummary, setSessionSummary] = useState<SessionSummary | null>(null);
+  const [showAttendanceModal, setShowAttendanceModal] = useState(false);
+  const [isAnalysisPaused, setIsAnalysisPaused] = useState(false);
+  
+  const currentUser = user || (GUEST_USER as any);
   
   // Student Management State
   const [newStudentName, setNewStudentName] = useState("");
@@ -485,6 +594,7 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser(u);
+      setIsAuthLoading(false);
     });
     return () => unsubscribe();
   }, []);
@@ -500,7 +610,7 @@ export default function App() {
   // Analysis Loop
   useEffect(() => {
     let interval: any;
-    if (isRecording && currentSession && !isQuotaExceeded && isTabActive) {
+    if (isRecording && currentSession && !isQuotaExceeded && isTabActive && !isAnalysisPaused) {
       console.log("Starting analysis loop for session:", currentSession.id, "Interval:", analysisInterval);
       interval = setInterval(() => {
         captureAndAnalyze();
@@ -512,7 +622,7 @@ export default function App() {
         clearInterval(interval);
       }
     };
-  }, [isRecording, currentSession?.id, isQuotaExceeded, isTabActive, analysisInterval]);
+  }, [isRecording, currentSession?.id, isQuotaExceeded, isTabActive, analysisInterval, isAnalysisPaused]);
 
   useEffect(() => {
     if (!user) return;
@@ -578,9 +688,14 @@ export default function App() {
     }
   };
 
-  const startSession = async () => {
-    if (!user) return;
+  const startSession = async (attendance?: Record<string, AttendanceStatus>) => {
+    if (!currentUser) return;
     
+    if (!attendance && students.length > 0) {
+      setShowAttendanceModal(true);
+      return;
+    }
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true });
       if (videoRef.current) {
@@ -588,15 +703,17 @@ export default function App() {
       }
       
       const sessionData = {
-        teacherId: user.uid,
+        teacherId: currentUser.uid,
         classId: "CS-101",
         startTime: new Date().toISOString(),
-        status: 'active' as const
+        status: 'active' as const,
+        attendance: attendance || {}
       };
       
       const docRef = await addDoc(collection(db, 'sessions'), sessionData);
       setCurrentSession({ id: docRef.id, ...sessionData });
       setIsRecording(true);
+      setShowAttendanceModal(false);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'sessions');
     }
@@ -630,13 +747,17 @@ export default function App() {
           const focusedCount = sessionRecords.filter(r => r.state === 'Focused').length;
           const distractedCount = sessionRecords.length - focusedCount;
           
+          // Generate AI Summary
+          const aiSummary = await generateSessionSummary(sessionRecords);
+          
           setSessionSummary({
             avgFocus,
             mostCommonMood,
             focusDuration: focusedCount * (analysisInterval / 1000),
             distractedDuration: distractedCount * (analysisInterval / 1000),
             totalDuration: sessionRecords.length * (analysisInterval / 1000),
-            recordsCount: sessionRecords.length
+            recordsCount: sessionRecords.length,
+            aiSummary
           });
         }
       } catch (error) {
@@ -682,7 +803,7 @@ export default function App() {
     setAnalysisStatus("Capturing frame...");
     try {
       if (isQuotaExceeded) {
-        setAnalysisStatus("Quota exceeded. Waiting for reset...");
+        setAnalysisStatus("AI Analysis Limit Reached. Waiting for reset...");
         return;
       }
 
@@ -728,7 +849,7 @@ export default function App() {
       
       if (isQuotaError) {
         setIsQuotaExceeded(true);
-        setAnalysisStatus("AI Quota Exceeded. Auto-retrying in 60s...");
+        setAnalysisStatus("AI Analysis Limit Reached. Auto-retrying in 60s...");
         
         // Clear any existing timeout
         if ((window as any).quotaTimeout) clearTimeout((window as any).quotaTimeout);
@@ -739,6 +860,18 @@ export default function App() {
             retryAnalysis();
           }
         }, 60000);
+      } else if (msg.includes("TRANSIENT_RPC_ERROR")) {
+        setAnalysisStatus("Network glitch. Retrying in 5s...");
+        
+        // Clear any existing timeout
+        if ((window as any).quotaTimeout) clearTimeout((window as any).quotaTimeout);
+        
+        // Auto-retry after 5 seconds
+        (window as any).quotaTimeout = setTimeout(() => {
+          if (isRecording) {
+            retryAnalysis();
+          }
+        }, 5000);
       } else {
         console.error("Analysis error:", error);
         setAnalysisStatus(`Error: ${errorMessage}`);
@@ -835,35 +968,12 @@ export default function App() {
     captureAndAnalyze();
   };
 
-  if (!user) {
+  if (isAuthLoading) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center p-6">
-        <div className="max-w-md w-full text-center">
-          <div className="mb-8 flex justify-center">
-            <div className="p-4 bg-emerald-500/10 rounded-3xl border border-emerald-500/20">
-              <BrainCircuit size={48} className="text-emerald-400" />
-            </div>
-          </div>
-          <h1 className="text-4xl font-bold text-white mb-4 tracking-tight">EduFocus AI</h1>
-          <p className="text-zinc-400 mb-8 leading-relaxed">
-            Production-grade classroom attention monitoring system. 
-            Sign in to access real-time analytics and student insights.
-          </p>
-          
-          {loginError && (
-            <div className="mb-6 p-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl flex items-center gap-3 text-rose-400 text-sm">
-              <AlertCircle size={18} />
-              {loginError}
-            </div>
-          )}
-
-          <button
-            onClick={handleLogin}
-            className="w-full bg-white text-black font-semibold py-4 rounded-2xl hover:bg-zinc-200 transition-colors flex items-center justify-center gap-3"
-          >
-            <img src="https://www.google.com/favicon.ico" className="w-5 h-5" alt="Google" />
-            Sign in with Google
-          </button>
+      <div className="min-h-screen bg-black flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <BrainCircuit size={48} className="text-emerald-400 animate-pulse" />
+          <div className="text-zinc-500 text-sm font-medium tracking-widest uppercase">Initializing EduFocus...</div>
         </div>
       </div>
     );
@@ -941,22 +1051,32 @@ export default function App() {
         <div className="mt-auto pt-6 border-t border-zinc-800">
           <div className="flex items-center gap-3 px-2 mb-6">
             <img 
-              src={user.photoURL || "https://picsum.photos/seed/user/100/100"} 
+              src={currentUser.photoURL || "https://picsum.photos/seed/user/100/100"} 
               className="w-10 h-10 rounded-full border border-zinc-700" 
               alt="User" 
             />
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-semibold truncate">{user.displayName}</div>
-              <div className="text-xs text-zinc-500 truncate">{user.email}</div>
+              <div className="text-sm font-semibold truncate">{currentUser.displayName}</div>
+              <div className="text-xs text-zinc-500 truncate">{currentUser.email}</div>
             </div>
           </div>
-          <button 
-            onClick={() => auth.signOut()}
-            className="flex items-center gap-3 w-full px-4 py-3 text-zinc-400 hover:text-rose-400 transition-colors"
-          >
-            <LogOut size={20} />
-            <span className="font-medium">Sign Out</span>
-          </button>
+          {user ? (
+            <button 
+              onClick={() => auth.signOut()}
+              className="flex items-center gap-3 w-full px-4 py-3 text-zinc-400 hover:text-rose-400 transition-colors"
+            >
+              <LogOut size={20} />
+              <span className="font-medium">Sign Out</span>
+            </button>
+          ) : (
+            <button 
+              onClick={handleLogin}
+              className="flex items-center gap-3 w-full px-4 py-3 text-emerald-400 hover:text-emerald-300 transition-colors"
+            >
+              <LogOut size={20} className="rotate-180" />
+              <span className="font-medium">Sign In with Google</span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -1072,9 +1192,12 @@ export default function App() {
                     color="bg-blue-500" 
                   />
                   <StatCard 
-                    label="Total Sessions" 
-                    value={sessions.length.toString()} 
-                    icon={Clock} 
+                    label="Avg Attendance" 
+                    value={`${Math.round(
+                      sessions.reduce((acc, s) => acc + Object.values(s.attendance || {}).filter(v => v === 'Present').length, 0) / 
+                      (sessions.length * students.length || 1) * 100
+                    )}%`} 
+                    icon={CheckCircle2} 
                     color="bg-amber-500" 
                   />
                   <StatCard 
@@ -1395,7 +1518,20 @@ export default function App() {
                       </div>
                     </div>
                     <div className="flex-1">
-                      <label className="text-sm font-bold text-zinc-400 uppercase tracking-widest block mb-2">Analysis Frequency</label>
+                      <div className="flex justify-between items-center mb-2">
+                        <label className="text-sm font-bold text-zinc-400 uppercase tracking-widest block">Analysis Frequency</label>
+                        <div className="flex items-center gap-2 bg-zinc-800/50 p-1 rounded-lg border border-zinc-700/50">
+                          <button 
+                            onClick={() => setIsAnalysisPaused(!isAnalysisPaused)}
+                            className={cn(
+                              "px-3 py-1 rounded-md text-[10px] font-bold transition-all",
+                              !isAnalysisPaused ? "bg-emerald-500 text-white" : "bg-zinc-700 text-zinc-400"
+                            )}
+                          >
+                            {isAnalysisPaused ? 'Paused' : 'Active'}
+                          </button>
+                        </div>
+                      </div>
                       <div className="flex items-center gap-4">
                         <input 
                           type="range" 
@@ -1529,6 +1665,36 @@ export default function App() {
               </div>
 
               <div className="space-y-6">
+                <div className="bg-zinc-900/50 border border-zinc-800 p-6 rounded-3xl">
+                  <h3 className="text-lg font-bold mb-6 flex items-center justify-between">
+                    Attendance
+                    <span className="text-xs font-normal text-zinc-500">
+                      {Object.values(currentSession?.attendance || {}).filter(v => v === 'Present').length} / {students.length}
+                    </span>
+                  </h3>
+                  <div className="space-y-3 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
+                    {students.map(student => {
+                      const status = currentSession?.attendance?.[student.id] || 'Present';
+                      return (
+                        <div key={student.id} className="flex items-center justify-between p-3 bg-zinc-800/30 rounded-2xl border border-zinc-800/50">
+                          <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded-full bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-400">
+                              {student.name.charAt(0)}
+                            </div>
+                            <span className="text-sm font-medium text-white truncate max-w-[100px]">{student.name}</span>
+                          </div>
+                          <div className={cn(
+                            "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider",
+                            status === 'Present' ? "bg-emerald-500/10 text-emerald-400" : "bg-rose-500/10 text-rose-400"
+                          )}>
+                            {status}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="bg-zinc-900/50 border border-zinc-800 p-6 rounded-3xl h-full">
                   <h3 className="text-lg font-bold mb-6">Recent Activity</h3>
                   <div className="space-y-4 overflow-y-auto max-h-[600px] pr-2 custom-scrollbar">
@@ -1568,8 +1734,9 @@ export default function App() {
                     <th className="px-8 py-4 text-xs font-bold text-zinc-500 uppercase tracking-widest">Session ID</th>
                     <th className="px-8 py-4 text-xs font-bold text-zinc-500 uppercase tracking-widest">Class</th>
                     <th className="px-8 py-4 text-xs font-bold text-zinc-500 uppercase tracking-widest">Start Time</th>
+                    <th className="px-8 py-4 text-xs font-bold text-zinc-500 uppercase tracking-widest">Attendance</th>
                     <th className="px-8 py-4 text-xs font-bold text-zinc-500 uppercase tracking-widest">Status</th>
-                    <th className="px-8 py-4 text-xs font-bold text-zinc-500 uppercase tracking-widest">Actions</th>
+                    <th className="px-8 py-4 text-xs font-bold text-zinc-500 uppercase tracking-widest text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-800">
@@ -1578,6 +1745,19 @@ export default function App() {
                       <td className="px-8 py-6 font-mono text-sm text-zinc-300">#{session.id.slice(-6)}</td>
                       <td className="px-8 py-6 font-semibold text-white">{session.classId}</td>
                       <td className="px-8 py-6 text-sm text-zinc-400">{new Date(session.startTime).toLocaleString()}</td>
+                      <td className="px-8 py-6">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-white">
+                            {Object.values(session.attendance || {}).filter(v => v === 'Present').length} / {students.length}
+                          </span>
+                          <div className="w-16 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                            <div 
+                              className="h-full bg-blue-500" 
+                              style={{ width: `${(Object.values(session.attendance || {}).filter(v => v === 'Present').length / (students.length || 1)) * 100}%` }} 
+                            />
+                          </div>
+                        </div>
+                      </td>
                       <td className="px-8 py-6">
                         <span className={cn(
                           "text-xs font-medium px-2 py-1 rounded-full border",
@@ -1685,6 +1865,13 @@ export default function App() {
           <SessionSummaryModal 
             summary={sessionSummary} 
             onClose={() => setSessionSummary(null)} 
+          />
+        )}
+        {showAttendanceModal && (
+          <AttendanceModal 
+            students={students}
+            onStart={(attendance) => startSession(attendance)}
+            onClose={() => setShowAttendanceModal(false)}
           />
         )}
       </AnimatePresence>

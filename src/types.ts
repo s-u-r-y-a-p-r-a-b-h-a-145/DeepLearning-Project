@@ -13,6 +13,8 @@ export interface AttentionRecord {
   metadata?: any;
 }
 
+export type AttendanceStatus = 'Present' | 'Absent';
+
 export interface Session {
   id: string;
   teacherId: string;
@@ -23,6 +25,7 @@ export interface Session {
   averageFocus?: number;
   peakFocus?: number;
   studentCount?: number;
+  attendance?: Record<string, AttendanceStatus>;
 }
 
 export interface Student {
@@ -41,6 +44,7 @@ export interface SessionSummary {
   distractedDuration: number;
   totalDuration: number;
   recordsCount: number;
+  aiSummary?: string;
 }
 
 export interface AnalyticsSummary {
