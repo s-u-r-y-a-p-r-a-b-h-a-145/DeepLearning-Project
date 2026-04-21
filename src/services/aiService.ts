@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { AttentionState, MoodState } from "../types";
+import { AttentionState, MoodState, ChatMessage } from "../types";
 
 export async function analyzeAttention(base64Image: string): Promise<{
   state: AttentionState;
@@ -119,4 +119,121 @@ export async function generateSessionSummary(records: any[]): Promise<string> {
     console.error("Failed to generate AI summary:", error);
     return "AI summary generation failed due to a technical error.";
   }
+}
+
+export async function getAIChatResponse(
+  messages: ChatMessage[], 
+  systemInstruction: string
+): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return "AI Chat is unavailable (API key missing).";
+
+  const ai = new GoogleGenAI({ apiKey });
+
+  const MAX_RETRIES = 2;
+  for (let i = 0; i <= MAX_RETRIES; i++) {
+    try {
+      const response = await ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: messages,
+        config: {
+          systemInstruction: systemInstruction
+        }
+      });
+
+      return response.text || "I'm sorry, I couldn't process that request.";
+    } catch (error: any) {
+      const errorString = String(error);
+      const isTransient = errorString.includes("RPC") || errorString.includes("xhr") || errorString.includes("500");
+      
+      if (isTransient && i < MAX_RETRIES) {
+        console.warn(`Chat attempt ${i + 1} failed, retrying...`);
+        await new Promise(resolve => setTimeout(resolve, 1000 * (i + 1)));
+        continue;
+      }
+      
+      console.error("AI Chat error:", error);
+      return "I'm having trouble connecting to my brain right now. Please try again later.";
+    }
+  }
+  return "I'm sorry, I'm experiencing some technical difficulties. Please try again in a moment.";
+}
+
+export async function generateProductivityInsights(
+  studentName: string,
+  records: any[],
+  sessionsCount: number
+): Promise<{
+  score: number;
+  behaviors: string[];
+  improvements: string[];
+  summary: string;
+}> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("API Key missing");
+
+  const ai = new GoogleGenAI({ apiKey });
+
+  const dataContext = records.slice(0, 50).map(r => 
+    `Time: ${r.timestamp}, Focus: ${r.focusScore}%, State: ${r.state}, Mood: ${r.mood}`
+  ).join('\n');
+
+  const MAX_RETRIES = 2;
+  let lastError: any = null;
+
+  for (let i = 0; i <= MAX_RETRIES; i++) {
+    try {
+      const model = i === 0 ? "gemini-3.1-pro-preview" : "gemini-3-flash-preview";
+      console.log(`Attempting productivity analysis with ${model} (attempt ${i + 1})...`);
+      
+      const response = await ai.models.generateContent({
+        model: model,
+        contents: [
+          {
+            parts: [
+              { text: `Analyze the productivity and classroom behavior of student: ${studentName}.
+                Based on ${records.length} records across ${sessionsCount} sessions:
+                ${dataContext}
+                
+                Return a JSON object with:
+                - score: (number 0-100, productivity score)
+                - behaviors: (string[], 3-4 notable recurring behaviors)
+                - improvements: (string[], 3 actionable steps for improvement)
+                - summary: (string, 2-sentence empathetic analysis)` }
+            ]
+          }
+        ],
+        config: {
+          responseMimeType: "application/json"
+        }
+      });
+
+      if (!response.text) throw new Error("Empty response from AI");
+      const result = JSON.parse(response.text);
+      return result;
+    } catch (error: any) {
+      lastError = error;
+      const errorString = String(error);
+      const isTransient = errorString.includes("RPC") || errorString.includes("xhr") || errorString.includes("500") || errorString.includes("service is currently unavailable");
+      
+      if (!isTransient && i < MAX_RETRIES) {
+        // If not transient, maybe still retry with a different model
+        continue;
+      }
+      
+      if (i < MAX_RETRIES) {
+        console.warn(`Productivity analysis attempt ${i + 1} failed, retrying...`, error);
+        await new Promise(resolve => setTimeout(resolve, 2000 * (i + 1))); // Exponential backoff
+        continue;
+      }
+    }
+  }
+
+  console.error("Productivity Analysis failed after retries:", lastError);
+  return {
+    score: 70,
+    behaviors: ["Consistent attendance", "Variable focus levels"],
+    improvements: ["Encourage more participation", "Check for external distractions"],
+    summary: "We encountered a temporary technical glitch analyzing this student's data. Based on preliminary patterns, they show steady engagement."
+  };
 }

@@ -3,12 +3,14 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   LineChart, Line, PieChart, Pie, Cell, AreaChart, Area
 } from 'recharts';
+import { ChatBot } from './components/ChatBot';
+import { ProductivityHub } from './components/ProductivityHub';
 import { 
   Camera, LayoutDashboard, History, Users, Settings, 
   AlertCircle, CheckCircle2, Clock, Play, Square,
   ChevronRight, MoreVertical, LogOut, BrainCircuit,
   Download, Plus, UserPlus, Smile, Meh, Frown, Ghost, Search,
-  X, Mail
+  X, Mail, MessageSquare, Sparkles, TrendingUp
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
@@ -581,6 +583,8 @@ export default function App() {
   const [sessionSummary, setSessionSummary] = useState<SessionSummary | null>(null);
   const [showAttendanceModal, setShowAttendanceModal] = useState(false);
   const [isAnalysisPaused, setIsAnalysisPaused] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatMode, setChatMode] = useState<'student' | 'teacher'>('student');
   
   const currentUser = user || (GUEST_USER as any);
   
@@ -590,6 +594,7 @@ export default function App() {
   
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
@@ -605,6 +610,52 @@ export default function App() {
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
+
+  // Camera Management useEffect
+  useEffect(() => {
+    const initCamera = async () => {
+      if (isRecording && activeTab === 'live') {
+        try {
+          if (!streamRef.current) {
+            console.log("Requesting camera stream...");
+            streamRef.current = await navigator.mediaDevices.getUserMedia({ 
+              video: { 
+                facingMode: 'environment',
+                width: { ideal: 1280 },
+                height: { ideal: 720 }
+              } 
+            });
+          }
+          
+          if (videoRef.current && videoRef.current.srcObject !== streamRef.current) {
+            console.log("Attaching stream to video element");
+            videoRef.current.srcObject = streamRef.current;
+            // Ensure video plays
+            try {
+              await videoRef.current.play();
+            } catch (e) {
+              console.log("Auto-play prevented or video already playing");
+            }
+          }
+        } catch (error) {
+          console.error("Camera initialization failed:", error);
+          setAnalysisStatus("Camera Error: Access Denied");
+        }
+      }
+    };
+
+    initCamera();
+  }, [isRecording, activeTab]);
+
+  // Cleanup camera on unmount
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
+      }
+    };
   }, []);
 
   // Analysis Loop
@@ -691,23 +742,25 @@ export default function App() {
   const startSession = async (attendance?: Record<string, AttendanceStatus>) => {
     if (!currentUser) return;
     
-    if (!attendance && students.length > 0) {
+    // Guard against React event objects being passed as attendance
+    const validAttendance = (attendance && typeof attendance === 'object' && !('nativeEvent' in (attendance as any))) 
+      ? attendance 
+      : undefined;
+
+    if (!validAttendance && students.length > 0) {
       setShowAttendanceModal(true);
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
+      // Camera will be initialized by the useEffect hook when isRecording becomes true
       
       const sessionData = {
         teacherId: currentUser.uid,
         classId: "CS-101",
         startTime: new Date().toISOString(),
         status: 'active' as const,
-        attendance: attendance || {}
+        attendance: validAttendance || {}
       };
       
       const docRef = await addDoc(collection(db, 'sessions'), sessionData);
@@ -765,9 +818,14 @@ export default function App() {
       }
     }
     
-    if (videoRef.current?.srcObject) {
-      const tracks = (videoRef.current.srcObject as MediaStream).getTracks();
+    if (streamRef.current) {
+      const tracks = streamRef.current.getTracks();
       tracks.forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
     }
     
     setIsRecording(false);
@@ -912,20 +970,28 @@ export default function App() {
     if (records.length === 0) return;
 
     // Create CSV header
-    const headers = ["ID", "Session ID", "Student Name", "Timestamp", "Focus Score", "State", "Mood", "Reason"];
+    const headers = [
+      "Record ID", "Session ID", "Class ID", "Teacher ID", "Student ID", 
+      "Student Name", "Timestamp", "Focus Score", "Attention State", 
+      "Mood State", "AI Analysis Reason"
+    ];
     
     // Map records to CSV rows
     const rows = records.map(r => {
       const student = students.find(s => s.id === r.studentId);
+      const session = sessions.find(s => s.id === r.sessionId);
       return [
-        r.id || "",
+        r.id || "N/A",
         r.sessionId,
+        session?.classId || "N/A",
+        session?.teacherId || "N/A",
+        r.studentId,
         student ? student.name : "Unknown",
-        new Date(r.timestamp).toLocaleString(),
+        new Date(r.timestamp).toISOString(),
         r.focusScore,
         r.state,
         r.mood,
-        r.metadata?.reason?.replace(/,/g, ';') || "" // Escape commas
+        `"${r.metadata?.reason?.replace(/"/g, '""') || ""}"` // Escape quotes for CSV
       ];
     });
 
@@ -939,7 +1005,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", `edu-focus-report-${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute("download", `EduFocus_Detailed_Report_${new Date().toISOString().split('T')[0]}.csv`);
     link.style.visibility = 'hidden';
     document.body.appendChild(link);
     link.click();
@@ -1014,6 +1080,12 @@ export default function App() {
             active={activeTab === 'students'} 
             onClick={() => setActiveTab('students')} 
           />
+          <SidebarItem 
+            icon={TrendingUp} 
+            label="Productivity" 
+            active={activeTab === 'productivity'} 
+            onClick={() => setActiveTab('productivity')} 
+          />
         </nav>
 
         <div className="mt-4 p-4 bg-zinc-900/50 border border-zinc-800 rounded-2xl">
@@ -1081,13 +1153,40 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto p-8">
+      <main className="flex-1 overflow-y-auto p-8 relative">
         <header className="flex justify-between items-center mb-10">
           <div>
-            <h2 className="text-3xl font-bold text-white tracking-tight capitalize">{activeTab}</h2>
-            <p className="text-zinc-500 mt-1">Classroom attention insights and real-time monitoring.</p>
+            <h2 className="text-sm font-bold text-emerald-400 uppercase tracking-[0.2em] mb-1">
+              {activeTab === 'productivity' ? 'Analytical Hub' : 'Class Performance'}
+            </h2>
+            <h1 className="text-3xl font-bold text-white capitalize">
+              {activeTab === 'dashboard' ? 'Overview' : 
+               activeTab === 'live' ? 'Live Analytics' : 
+               activeTab === 'sessions' ? 'Session History' : 
+               activeTab === 'productivity' ? 'Productivity Hub' : 'Student Management'}
+            </h1>
           </div>
-          <div className="flex gap-4">
+          
+          <div className="flex items-center gap-4">
+            <button 
+              onClick={() => { setChatMode('student'); setIsChatOpen(true); }}
+              className="p-3 bg-zinc-900 border border-zinc-800 rounded-xl text-zinc-400 hover:text-emerald-400 hover:border-emerald-500/20 transition-all flex items-center gap-2"
+              title="Student Support Chat"
+            >
+              <MessageSquare size={18} />
+              <span className="text-xs font-bold uppercase tracking-widest">Help</span>
+            </button>
+            {(userRole === 'Admin' || userRole === 'Teacher') && (
+              <button 
+                onClick={() => { setChatMode('teacher'); setIsChatOpen(true); }}
+                className="p-3 bg-zinc-900 border border-zinc-800 rounded-xl text-zinc-400 hover:text-amber-400 hover:border-amber-500/20 transition-all flex items-center gap-2"
+                title="Staff Secured Chat"
+              >
+                <Sparkles size={18} />
+                <span className="text-xs font-bold uppercase tracking-widest">AI Expert</span>
+              </button>
+            )}
+            <div className="h-10 w-[1px] bg-zinc-800 mx-2" />
             <button 
               onClick={exportData}
               className="bg-zinc-800 text-white px-6 py-3 rounded-xl font-semibold flex items-center gap-2 hover:bg-zinc-700 transition-colors border border-zinc-700"
@@ -1097,7 +1196,7 @@ export default function App() {
             </button>
             {!isRecording ? (
               <button 
-                onClick={startSession}
+                onClick={() => startSession()}
                 className="bg-emerald-500 text-white px-6 py-3 rounded-xl font-semibold flex items-center gap-2 hover:bg-emerald-600 transition-colors shadow-lg shadow-emerald-500/20"
               >
                 <Play size={18} fill="currentColor" />
@@ -1564,7 +1663,7 @@ export default function App() {
                         <Camera size={48} className="text-zinc-600 mx-auto mb-4" />
                         <p className="text-zinc-400">Camera feed is inactive</p>
                         <button 
-                          onClick={startSession}
+                          onClick={() => startSession()}
                           className="mt-4 text-emerald-400 font-medium hover:underline"
                         >
                           Start session to enable monitoring
@@ -1791,6 +1890,14 @@ export default function App() {
             </motion.div>
           )}
 
+          {activeTab === 'productivity' && (
+            <ProductivityHub 
+              students={students} 
+              records={records} 
+              sessions={sessions} 
+            />
+          )}
+
           {activeTab === 'students' && (
             <motion.div 
               key="students"
@@ -1892,6 +1999,12 @@ export default function App() {
         }
       `}</style>
     </div>
+      <ChatBot 
+        mode={chatMode} 
+        userName={currentUser.displayName || "User"} 
+        isOpen={isChatOpen} 
+        onClose={() => setIsChatOpen(false)} 
+      />
     </ErrorBoundary>
   );
 }

@@ -53,3 +53,8 @@ export interface AnalyticsSummary {
   moodDistribution: Record<MoodState, number>;
   timeline: { time: string; score: number }[];
 }
+
+export interface ChatMessage {
+  role: 'user' | 'model' | 'system';
+  parts: { text: string }[];
+}
