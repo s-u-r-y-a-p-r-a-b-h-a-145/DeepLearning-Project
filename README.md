@@ -4,6 +4,7 @@
 
 
 Deployed App: deep-learning-project-5s9bephea-surya-prabhas-projects.vercel.app
+vercel deployment: deep-learning-project-psi.vercel.app
 
 ## Run Locally
 
