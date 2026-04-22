@@ -3,7 +3,7 @@
 
 
 
-Deployed App: https://ai.studio/apps/e3afe76e-d39d-48a0-bd8c-536b42647288
+Deployed App: deep-learning-project-5s9bephea-surya-prabhas-projects.vercel.app
 
 ## Run Locally
 
